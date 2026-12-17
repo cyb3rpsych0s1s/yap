@@ -35,8 +35,12 @@ jobs:
     runs-on: windows-2025
     needs: [hook, no-hook]
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: crates/yap/Cargo.toml
+          sparse-checkout-cone-mode: false
       - name: Validate release version
-        run: if (($env:GITHUB_REF_NAME -replace '^(v|rc|beta|alpha)', '') -ne (Select-String '^version = "([^"]+)"' Cargo.toml).Matches.Groups[1].Value) { throw "Git tag version does not match Cargo.toml" }
+        run: if (($env:GITHUB_REF_NAME -replace '^(v|rc|beta|alpha)', '') -ne (Select-String '^version = "([^"]+)"' crates/yap/Cargo.toml).Matches.Groups[1].Value) { throw "Git tag version does not match crates/yap/Cargo.toml" }
       - name: Download artifact
         uses: actions/download-artifact@v8
         with:
