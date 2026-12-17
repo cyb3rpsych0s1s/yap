@@ -13,24 +13,23 @@ Update this table after every successful fix.
 
 | Component | Version |
 |---|---|
-| Cyberpunk 2077 | 2.31 (exe file version 3.0.5294808) |
-| RED4ext | 1.30.0 (SDK API **v1**) |
-| red4ext-rs | git rev `0f77591b67aec31893257ff753fa7466c388830a` (`crates/yap/Cargo.toml`) |
-| Codeware | 1.20.3 |
-| rustc | 1.99.0 (`rust-version` in root `Cargo.toml`) |
-| libloading | 0.8 |
-| FTLog address hash | `0xCDF52009` = `3455393801`, DB entry offset `0001:00f5ffe4` → `0x140F60FE4` |
-| LogChannel / LogChannelError address hashes (one shared native) | `0xB7C91CD0` = `3083410640`, `0x63201EDA` = `1663049434`, DB entry offset `0001:00d269d8` → `0x140D279D8` |
-| LogChannelWarning address hash | `0xA9621FA6` = `2841780134`, DB entry offset `0001:0205473c` → `0x14205573C` |
-| Cyber Engine Tweaks | 1.37.1 (`bin/x64/plugins/cyber_engine_tweaks.asi`), statically linked spdlog **1.11.0** (`add_requires` in CET's `xmake.lua`) |
-| CET `spdlog::logger` vtable | 4 slots, `sink_it_` = slot 2, `flush_` = slot 3 (RVA `0x6131E0`, `sink_it_` `0x19070` in 1.37.1); `log_msg::level` at `0x10`, `payload` at `0x50` |
+| Cyberpunk 2077 | 2.51 (exe file version 3.0.5832351) |
+| RED4ext | 1.32.0 (SDK API **v1**) |
+| red4ext-rs | 0.12.0, fork `Roms1383/red4ext-rs` rev `d6b0f90c9db37798558de75b665f62d0d2177f84` ([jac3km4/red4ext-rs#112](https://github.com/jac3km4/red4ext-rs/pull/112), `crates/yap/Cargo.toml`) |
+| Codeware | 1.22.1 |
+| rustc | 1.100.1 (`rust-version` in root `Cargo.toml`, required by red4ext-rs 0.12) |
+| libloading | 0.9 |
+| FTLog address hash | `0xCDF52009` = `3455393801`, DB entry offset `0001:002b4d40` → `0x1402B5D40` |
+| LogChannel / LogChannelWarning / LogChannelError address hashes (**all three** one shared native since 2.51; in 2.31 only LogChannel/LogChannelError were) | `0xB7C91CD0` = `3083410640`, `0xA9621FA6` = `2841780134`, `0x63201EDA` = `1663049434`, DB entry offset `0001:002b5260` → `0x1402B6260` |
+| Cyber Engine Tweaks | 1.39.2 (`bin/x64/plugins/cyber_engine_tweaks.asi`), statically linked spdlog **1.11.0** (`add_requires` in CET's `xmake.lua`) |
+| CET `spdlog::logger` vtable | 4 slots, `sink_it_` = slot 2, `flush_` = slot 3 (RVAs last measured on 1.37.1: vtable `0x6131E0`, `sink_it_` `0x19070`; RTTI and spdlog version re-checked on 1.39.2); `log_msg::level` at `0x10`, `payload` at `0x50` |
 
 ## What yap hooks
 
 | File | What it does | Depends on |
 |---|---|---|
 | `crates/yap/src/hook/ftlog.rs` (**`hook` feature**) | Detours the **game's** native `FTLog` (by address hash) and reads its `script_ref<String>` argument straight from script bytecode to log `Class::Func msg` | game exe, script VM, red4ext-rs `StackFrame` API |
-| `crates/yap/src/hook/logchannel.rs` (**`hook` feature**) | Detours the **game's** natives `LogChannel`, `LogChannelWarning` and `LogChannelError(channel: CName, text: script_ref<String>)` (by address hash, 2 hooks: `LogChannel` and `LogChannelError` share one native, told apart by the callee's name) and logs `[LogChannel:<channel>] Class::Func msg` as info / warn / error (the level tells the three apart). Reuses `ftlog.rs`'s bytecode helpers | game exe, script VM, red4ext-rs `StackFrame` API |
+| `crates/yap/src/hook/logchannel.rs` (**`hook` feature**) | Detours the **game's** natives `LogChannel`, `LogChannelWarning` and `LogChannelError(channel: CName, text: script_ref<String>)` (by address hash, one hook per **distinct resolved address**: natives folded into one native, all three since 2.51, are told apart by the callee's name) and logs `[LogChannel:<channel>] Class::Func msg` as info / warn / error (the level tells the three apart). Reuses `ftlog.rs`'s bytecode helpers | game exe, script VM, red4ext-rs `StackFrame` API |
 | `crates/yap/src/hook/logger.rs` (**`hook` feature**) | Detours all 24 entries of **RED4ext's** `v1::Logger` table, mirrors other plugins' lines into yap's log as `[<plugin>] msg` (purple), skips levels filtered by `red4ext/config.ini` | RED4ext.dll + SDK v1 layouts, red4ext-rs private layout, UCRT, kernel32, `c_variadic` |
 | `crates/yap/src/hook/cet.rs` (**`hook` feature**) | Detours **CET's** statically linked `spdlog::logger::sink_it_`, found through MSVC RTTI (`.?AVlogger@spdlog@@` TypeDescriptor → CompleteObjectLocator → vtable slot 2), and mirrors every logger's line (`main`, `scripting`, `gamelog`, one per mod) as `[CET:<logger>] msg` (blue), `[ lua ] msg` (all blue) for `scripting` (Lua `print`, the console and a few of CET's own lines), and `🌱 [ lua ] msg` (`life!`, debug) for `main`'s info lines (its warnings and errors keep their level) at the spdlog level. Skips lines written while yap's `FTLog`/`LogChannel*` detours forward to the original (CET hooks those natives too and copies them to `gamelog`/`scripting`): a `FORWARDING` thread-local set by `cet::forwarding` | CET's `.asi` with RTTI, spdlog 1.11 `logger` vtable and `log_msg` layout |
 | `crates/yap/src/hook/pe.rs` (**`hook` feature**) | PE helpers shared by `logger.rs` and `cet.rs`: `module_base`, `image_range`, `section` | PE format |
@@ -49,7 +48,7 @@ Commands: `just dbg` (debug build + deploy), launch the game, then `just log yap
 Expected `yap-*.log` start, in order, with `level = "debug"` (the self-test needs a debug build; every other line only depends on the level). Lines marked *(trace)* are `red4::trace!` diagnostics. They only appear on a **trace run**: `level = "trace"` in `<game>/red4ext/config.ini`, in any build. Set it for the diagnostic run, then restore the previous level.
 
 1. `🌱 Plugin/OnLoad`
-2. `attached native internal hook for FTLog`, then `… for LogChannel/LogChannelError` and `… for LogChannelWarning`
+2. `attached native internal hook for FTLog`, then one `… for <natives>` line per distinct `LogChannel*` address (2.51: a single `… for LogChannel/LogChannelWarning/LogChannelError`)
 3. *(trace)* `RED4ext.dll image at 0x…..0x…`
 4. *(trace)* `RED4ext_ResolveAddress(0xCDF52009) = 0x… (addr_hashes::resolve = 0x…, equal: true)`
 5. `RED4ext log level: <Level> (<game>\red4ext\config.ini)` (the path only at `debug`/`trace`)
@@ -58,7 +57,7 @@ Expected `yap-*.log` start, in order, with `level = "debug"` (the self-test need
 7b. *(trace)* `cyber_engine_tweaks.asi at 0x…, spdlog::logger vtable 0x…, sink_it_ 0x…`, then `attached native internal hook for CET spdlog::logger::sink_it_` (or `cyber_engine_tweaks.asi not loaded, … not hooked` without CET)
 8. Self-test: `self-test <Entry>` for every entry at or above the configured level, with `F`/`WF` ones reading `…: answer = 42`
 9. Later: `🪝 Yap.YapService::OnLoad WaWaWaWa`, `🌱 [ reds ] Session/*`, and mirrored `[<plugin>] …` lines from any other installed RED4ext plugin (e.g. `[cat] …`, `[octopak] …`)
-10. On exit: `detached native internal hook for CET spdlog::logger::sink_it_`, `detached 24/24 Logger hooks`, `detached native internal hook for LogChannelWarning`, `… for LogChannel/LogChannelError`, `detached native internal hook for FTLog`
+10. On exit: `detached native internal hook for CET spdlog::logger::sink_it_`, `detached 24/24 Logger hooks`, `detached native internal hook for LogChannel/LogChannelWarning/LogChannelError` (one line per hooked address), `detached native internal hook for FTLog`
 
 | Symptom | Go to |
 |---|---|
@@ -117,7 +116,7 @@ Expected `yap-*.log` start, in order, with `level = "debug"` (the self-test need
 
 ### A6. `LogChannel*` natives: `logchannel.rs`
 - **Assumes:**
-  - The address hashes in `SHARED_HASHES` / `WARNING_HASHES` still resolve. `LogChannel` and `LogChannelError` share one native (identical code folding), so they get **one** hook (MinHook can't hook an address twice). The detour tells them apart by the `InvokeStatic` callee's `short_name`, and skips any other native that shares the stub. If a patch splits them, add a third hook.
+  - The address hashes in `NATIVES` still resolve. Natives folded into one native (identical code folding: `LogChannel`/`LogChannelError` in 2.31, all three in 2.51) can only be hooked once (MinHook can't hook an address twice): `groups()` groups them by resolved address at attach time and fills one of the 3 `SLOTS` / `HOOK_n` per address, so a patch that folds or splits them needs no code change. The detour tells a slot's natives apart by the `InvokeStatic` callee's `short_name`, and skips any other native that shares the stub. For native callers it falls back to the slot's first native.
   - The script declarations are `LogChannel*(channel: CName, text: script_ref<String>)`. From scripts, the `text` expression may come wrapped in `REF_OPCODE` (if it's declared `script_ref<String>`): the detour unwraps it when present. For native callers (`Execute(CStack)`, e.g. Codeware's `Red::Log::Channel`, which passes a `script_ref:String`), `text` is always read as a `ScriptRef<RedString>`, because the natives themselves read it as a ref (disassembly: the arg is read with both out-pointers set). A caller passing anything else would crash the game anyway.
   - For native callers the level comes from the frame's function name (`config::func`), which is null under `Execute`, so it falls back to `LogChannel` (info).
   - Native callers (`Function::Execute`, e.g. Codeware's `Print` / `ModLog`) run on a frame whose `func` is **null**. red4ext-rs's `StackFrame::func()` doesn't check for that, so every read goes through `config::func` (word 1 of `CStackFrame`, after `code`).
