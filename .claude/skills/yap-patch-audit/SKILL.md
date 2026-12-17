@@ -18,7 +18,7 @@ Update this table after every successful fix.
 | red4ext-rs | 0.12.0, fork `Roms1383/red4ext-rs` rev `d6b0f90c9db37798558de75b665f62d0d2177f84` ([jac3km4/red4ext-rs#112](https://github.com/jac3km4/red4ext-rs/pull/112), `crates/yap/Cargo.toml`) |
 | Codeware | 1.22.1 |
 | rustc | 1.100.1 (`rust-version` in root `Cargo.toml`, required by red4ext-rs 0.12) |
-| libloading | 0.9 |
+| libloading | 0.9.1 |
 | FTLog address hash | `0xCDF52009` = `3455393801`, DB entry offset `0001:002b4d40` → `0x1402B5D40` |
 | LogChannel / LogChannelWarning / LogChannelError address hashes (**all three** one shared native since 2.51; in 2.31 only LogChannel/LogChannelError were) | `0xB7C91CD0` = `3083410640`, `0xA9621FA6` = `2841780134`, `0x63201EDA` = `1663049434`, DB entry offset `0001:002b5260` → `0x1402B6260` |
 | Cyber Engine Tweaks | 1.39.2 (`bin/x64/plugins/cyber_engine_tweaks.asi`), statically linked spdlog **1.11.0** (`add_requires` in CET's `xmake.lua`) |
