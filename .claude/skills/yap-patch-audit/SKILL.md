@@ -219,6 +219,10 @@ Expected `yap-*.log` start, in order, with `level = "debug"` (the self-test need
 ### D3. kernel32
 - **Assumes:** (`hook` feature only) `GetModuleFileNameW` is resolvable from `kernel32.dll`. It's used for the DLL-stem fallback of mirrored plugin names (`module_path` / `module_base` in `logger.rs`).
 
+### D4. libclang for red4ext-rs's bindgen (CI)
+- **Assumes:** red4ext-rs's `build.rs` generates bindings with bindgen, which needs a libclang recent enough for the runner's MSVC headers. MSVC 14.52+ (Visual Studio 2026, on `windows-2025` runners) rejects anything older than Clang 22 (`error STL1000: Unexpected compiler version, expected Clang 22 or newer`). A red4ext-rs bump invalidates `rust-cache`, so this shows up on the first CI run after one.
+- **Fix:** keep `LLVM_VERSION` in `.github/workflows/quality.yml` and `bundle.yml` in step with red4ext-rs's own `ci.yml` (their `Install LLVM` step sets `LIBCLANG_PATH`).
+
 ## Fix rules (always)
 
 1. **Never crash the game.** Every failed assumption must turn into a `red4::warn!` plus a skip or a pass-through to the original function. Never call `unwrap` on something a patch can change.
