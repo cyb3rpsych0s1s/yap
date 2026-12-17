@@ -1,6 +1,8 @@
 use super::ftlog::{Native, REF_INSTR_SIZE, is_string_ref, message};
 use crate::config;
 use crate::log::{chan, ftlog, red4};
+use std::sync::OnceLock;
+
 use red4ext_rs::{
     SdkEnv, VoidPtr, addr_hashes,
     types::{
@@ -23,27 +25,39 @@ struct Channel {
     level: Level,
 }
 
-const LOG_CHANNEL: Channel = Channel {
-    name: "LogChannel",
-    level: Level::Info,
-};
-const LOG_CHANNEL_WARNING: Channel = Channel {
-    name: "LogChannelWarning",
-    level: Level::Warn,
-};
-const LOG_CHANNEL_ERROR: Channel = Channel {
-    name: "LogChannelError",
-    level: Level::Error,
-};
+/// with their address hashes in RED4ext's address database, any of which resolves to the native
+static NATIVES: [(Channel, &[u32]); 3] = [
+    (
+        Channel {
+            name: "LogChannel",
+            level: Level::Info,
+        },
+        &[0xB7C91CD0], // 0x140D279D8 (2.31)
+    ),
+    (
+        Channel {
+            name: "LogChannelWarning",
+            level: Level::Warn,
+        },
+        &[0xA9621FA6], // 0x14205573C (2.31)
+    ),
+    (
+        Channel {
+            name: "LogChannelError",
+            level: Level::Error,
+        },
+        &[0x63201EDA], // 0x140D279D8 (2.31)
+    ),
+];
 
-/// `LogChannel` and `LogChannelError` share a single native (identical code folding),
-/// which can only be hooked once: one detour for both, told apart by the callee's name
-const SHARED: &[Channel] = &[LOG_CHANNEL, LOG_CHANNEL_ERROR];
-const WARNING: &[Channel] = &[LOG_CHANNEL_WARNING];
+/// natives sharing one address (identical code folding: `LogChannel` and `LogChannelError` in 2.31,
+/// all three in 2.51) can only be hooked once: one detour per address, told apart by the callee's name
+struct Slot {
+    target: Native,
+    natives: Vec<&'static Channel>,
+}
 
-/// address hashes in RED4ext's address database, any of which resolves to the native
-const SHARED_HASHES: &[u32] = &[0xB7C91CD0, 0x63201EDA]; // 0x140D279D8 (2.31)
-const WARNING_HASHES: &[u32] = &[0xA9621FA6]; // 0x14205573C (2.31)
+static SLOTS: [OnceLock<Slot>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
 
 /// the same tag for all three natives, which the level already tells apart
 const TAG: &str = "LogChannel";
@@ -64,7 +78,7 @@ fn log(native: &Channel, channel: CName, caller: Option<&Function>, msg: &RedStr
 }
 
 /// logs the call's `(channel, text)` arguments, then leaves them for the original native
-unsafe fn capture(f: *mut StackFrame, natives: &[Channel]) {
+unsafe fn capture(f: *mut StackFrame, natives: &[&'static Channel]) {
     unsafe {
         let frame = &mut *f;
         if !frame.has_code() {
@@ -73,6 +87,7 @@ unsafe fn capture(f: *mut StackFrame, natives: &[Channel]) {
         let named = |func: &Function| {
             natives
                 .iter()
+                .copied()
                 .find(|native| func.short_name() == CName::new(native.name))
         };
         let callee = frame
@@ -89,7 +104,7 @@ unsafe fn capture(f: *mut StackFrame, natives: &[Channel]) {
             // `Function::Execute` leaves the frame's function null, so `LogChannel` and `LogChannelError`
             // can't be told apart there, Codeware only calls `LogChannel`
             None => (
-                config::func(frame).and_then(named).unwrap_or(&natives[0]),
+                config::func(frame).and_then(named).unwrap_or(natives[0]),
                 None,
             ),
         };
@@ -121,48 +136,50 @@ unsafe fn capture(f: *mut StackFrame, natives: &[Channel]) {
     }
 }
 
-unsafe extern "C" fn detour_shared(
-    i: *mut IScriptable,
-    f: *mut StackFrame,
-    a3: VoidPtr,
-    a4: VoidPtr,
-    cb: Native,
-) {
-    unsafe {
-        capture(f, SHARED);
-        super::cet::forwarding(|| cb(i, f, a3, a4))
-    }
+/// one detour per hook slot, each capturing for the natives of its own slot
+macro_rules! detours {
+    ($($detour:ident => $slot:literal),* $(,)?) => {$(
+        unsafe extern "C" fn $detour(
+            i: *mut IScriptable,
+            f: *mut StackFrame,
+            a3: VoidPtr,
+            a4: VoidPtr,
+            cb: Native,
+        ) {
+            unsafe {
+                if let Some(slot) = SLOTS[$slot].get() {
+                    capture(f, &slot.natives);
+                }
+                super::cet::forwarding(|| cb(i, f, a3, a4))
+            }
+        }
+    )*};
 }
 
-unsafe extern "C" fn detour_warning(
-    i: *mut IScriptable,
-    f: *mut StackFrame,
-    a3: VoidPtr,
-    a4: VoidPtr,
-    cb: Native,
-) {
-    unsafe {
-        capture(f, WARNING);
-        super::cet::forwarding(|| cb(i, f, a3, a4))
-    }
-}
+detours! { detour_0 => 0, detour_1 => 1, detour_2 => 2 }
 
 ::red4ext_rs::hooks! {
-    static HOOK_SHARED: fn(i: *mut IScriptable, f: *mut StackFrame, a3: VoidPtr, a4: VoidPtr) -> ();
-    static HOOK_WARNING: fn(i: *mut IScriptable, f: *mut StackFrame, a3: VoidPtr, a4: VoidPtr) -> ();
+    static HOOK_0: fn(i: *mut IScriptable, f: *mut StackFrame, a3: VoidPtr, a4: VoidPtr) -> ();
+    static HOOK_1: fn(i: *mut IScriptable, f: *mut StackFrame, a3: VoidPtr, a4: VoidPtr) -> ();
+    static HOOK_2: fn(i: *mut IScriptable, f: *mut StackFrame, a3: VoidPtr, a4: VoidPtr) -> ();
 }
 
+type Hook = *mut ::red4ext_rs::Hook<
+    unsafe extern "C" fn(*mut IScriptable, *mut StackFrame, VoidPtr, VoidPtr),
+    unsafe extern "C" fn(*mut IScriptable, *mut StackFrame, VoidPtr, VoidPtr, Native),
+>;
+type Detour = unsafe extern "C" fn(*mut IScriptable, *mut StackFrame, VoidPtr, VoidPtr, Native);
+
 /// `None` when every hash is missing from the address database, e.g. after a game patch
-fn target(hashes: &[u32]) -> Option<Native> {
+fn target(hashes: &[u32]) -> Option<usize> {
     hashes
         .iter()
         .map(|&hash| addr_hashes::resolve(hash))
         .find(|&addr| addr != 0)
-        .map(|addr| unsafe { std::mem::transmute::<usize, Native>(addr) })
 }
 
 /// e.g. `LogChannel/LogChannelError`
-fn names(natives: &[Channel]) -> String {
+fn names(natives: &[&Channel]) -> String {
     natives
         .iter()
         .map(|native| native.name)
@@ -170,39 +187,49 @@ fn names(natives: &[Channel]) -> String {
         .join("/")
 }
 
+/// the natives grouped by the address they resolve to, in declaration order
+fn groups() -> Vec<(usize, Vec<&'static Channel>)> {
+    let mut groups: Vec<(usize, Vec<&'static Channel>)> = vec![];
+    for (native, hashes) in &NATIVES {
+        let Some(addr) = target(hashes) else {
+            red4::warn!(
+                "unable to resolve {} ({hashes:#X?}), not hooked",
+                native.name
+            );
+            continue;
+        };
+        match groups.iter_mut().find(|(a, _)| *a == addr) {
+            Some((_, natives)) => natives.push(native),
+            None => groups.push((addr, vec![native])),
+        }
+    }
+    groups
+}
+
 pub fn attach_hook(env: &SdkEnv) {
-    unsafe {
-        attach(env, SHARED, SHARED_HASHES, HOOK_SHARED, detour_shared);
-        attach(env, WARNING, WARNING_HASHES, HOOK_WARNING, detour_warning);
+    let hooks: [(Hook, Detour); 3] = unsafe {
+        [
+            (HOOK_0, detour_0 as Detour),
+            (HOOK_1, detour_1),
+            (HOOK_2, detour_2),
+        ]
+    };
+    for (((addr, natives), (hook, detour)), slot) in groups().into_iter().zip(hooks).zip(&SLOTS) {
+        let target = unsafe { std::mem::transmute::<usize, Native>(addr) };
+        let names = names(&natives);
+        // set before attaching: the detour may run as soon as the hook is in place
+        if slot.set(Slot { target, natives }).is_err() {
+            red4::warn!("{names} already hooked");
+            continue;
+        }
+        unsafe { env.attach_hook(hook, target, detour) };
+        red4::info!("attached native internal hook for {names}");
     }
 }
 
-fn attach(
-    env: &SdkEnv,
-    natives: &[Channel],
-    hashes: &[u32],
-    hook: *mut ::red4ext_rs::Hook<
-        unsafe extern "C" fn(*mut IScriptable, *mut StackFrame, VoidPtr, VoidPtr),
-        unsafe extern "C" fn(*mut IScriptable, *mut StackFrame, VoidPtr, VoidPtr, Native),
-    >,
-    detour: unsafe extern "C" fn(*mut IScriptable, *mut StackFrame, VoidPtr, VoidPtr, Native),
-) {
-    let Some(target) = target(hashes) else {
-        return red4::warn!(
-            "unable to resolve {} ({hashes:#X?}), not hooked",
-            names(natives)
-        );
-    };
-    unsafe { env.attach_hook(hook, target, detour) };
-    red4::info!("attached native internal hook for {}", names(natives));
-}
-
 pub fn detach_hook(env: &SdkEnv) {
-    for (natives, hashes) in [(WARNING, WARNING_HASHES), (SHARED, SHARED_HASHES)] {
-        let Some(target) = target(hashes) else {
-            continue;
-        };
-        unsafe { env.detach_hook(target) };
-        red4::info!("detached native internal hook for {}", names(natives));
+    for slot in SLOTS.iter().rev().filter_map(OnceLock::get) {
+        unsafe { env.detach_hook(slot.target) };
+        red4::info!("detached native internal hook for {}", names(&slot.natives));
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "yap"
-version = "0.5.2"
+version = "0.6.0"
 edition.workspace = true
 rust-version.workspace = true
 
@@ -16,8 +16,8 @@ hook = ["dep:libloading"]
 plugin = []
 
 [dependencies]
-libloading = { version = "0.9", optional = true }
-red4ext-rs = { git = "https://github.com/jac3km4/red4ext-rs", rev = "1ea91e760c0626245449f21e184e9f860b943c48", features = ["log"] }
+libloading = { version = "0.9.1", optional = true }
+red4ext-rs = { git = "https://github.com/Roms1383/red4ext-rs", rev = "d6b0f90c9db37798558de75b665f62d0d2177f84", features = ["log"] }
 
 [build-dependencies]
 semver = "1.0"

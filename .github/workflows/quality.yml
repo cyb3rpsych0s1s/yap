@@ -8,6 +8,8 @@ on:
 
 env:
   CARGO_NET_GIT_FETCH_WITH_CLI: true
+  # MSVC 14.52+ (Visual Studio 2026) headers require Clang 22 or newer for red4ext-rs's bindgen
+  LLVM_VERSION: "22.1.8"
 
 jobs:
   quality:
@@ -23,6 +25,12 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-machete,just
+      - name: Install LLVM ${{ env.LLVM_VERSION }}
+        shell: pwsh
+        run: |
+          choco upgrade llvm --version=${{ env.LLVM_VERSION }} --allow-downgrade -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
         with:
           key: debug
